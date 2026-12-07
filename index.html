@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>ZeroGPU Lab | GPU Smoke Test</title>
+<style>
+:root{color-scheme:light;--bg:#f4f6fa;--panel:#fff;--ink:#15263b;--muted:#617086;--border:#dce3ed;--accent:#235ed2;--soft:#edf3ff}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#111824;--panel:#1b2534;--ink:#f0f5ff;--muted:#a2afc0;--border:#354458;--accent:#85aaff;--soft:#243753}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif}main{max-width:760px;margin:0 auto;padding:54px 22px}header{margin-bottom:26px}.eyebrow{font:600 12px/1.4 ui-monospace,monospace;letter-spacing:.14em;color:var(--accent)}h1{font-size:clamp(30px,5vw,46px);line-height:1.15;margin:12px 0}p{margin:7px 0;color:var(--muted)}.path{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:12px;margin-top:21px;color:var(--muted)}.path span{border:1px solid var(--border);background:var(--panel);border-radius:6px;padding:5px 10px}section{border:1px solid var(--border);background:var(--panel);border-radius:14px;padding:24px;margin-top:16px}h2{font-size:17px;margin:0 0 14px}label{display:block;font-weight:600;font-size:13px;margin:12px 0 5px}input,select,button{font:inherit;border-radius:8px;padding:11px 12px}input,select{width:100%;border:1px solid var(--border);background:var(--bg);color:var(--ink)}button{background:#235ed2;color:white;border:0;font-weight:650;cursor:pointer;width:100%;margin-top:16px}button:disabled{opacity:.55;cursor:wait}small{font-size:12px;color:var(--muted)}a{color:var(--accent)}.status{padding:11px 12px;background:var(--soft);border-radius:8px;margin-top:16px;overflow-wrap:anywhere}.status[data-kind=error]{background:#ffe9e7;color:#9b2820}.status[data-kind=ok]{background:#e0f3e6;color:#17653a}.metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:12px 0}.metric{background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:12px;min-width:0}.metric span{display:block;font-size:12px;color:var(--muted)}.metric strong{font-size:17px;overflow-wrap:anywhere;display:block;margin-top:4px}pre{font:12px/1.6 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg);border-radius:8px;padding:12px}details{margin-top:15px}summary{cursor:pointer;font-size:13px;color:var(--muted)}footer{margin-top:24px;color:var(--muted);font-size:12px} [hidden]{display:none!important}@media(max-width:450px){main{padding:30px 14px}section{padding:17px}.metrics{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<div class="eyebrow">REMOTE COMPUTE / PROOF OF CONCEPT</div>
+<h1>ZeroGPU Lab</h1>
+<p>在 GitHub Pages 提交任务，在 Hugging Face ZeroGPU 执行真实 CUDA 矩阵乘法。</p>
+<div class="path"><span>GitHub Pages</span>→<span>Gradio API</span>→<span>PyTorch · CUDA</span></div>
+</header>
+<section>
+<h2>01 / 提交计算</h2>
+<form id="compute">
+<label for="space">Hugging Face Space ID</label>
+<input id="space" placeholder="your-username/zerogpu-demo" autocomplete="off" spellcheck="false" required>
+<small>填入自己的公开 Space ID；不需要 HF token。</small>
+<label for="size">矩阵尺寸 N（A × B）</label>
+<select id="size"><option value="1024">1024 × 1024</option><option value="2048" selected>2048 × 2048</option><option value="4096">4096 × 4096</option></select>
+<button id="run" type="submit">运行 GPU 计算</button>
+</form>
+<div id="status" class="status" role="status" aria-live="polite">等待连接。请先填写 Space ID。</div>
+<small>共享 GPU 可能需要排队，匿名访问受每日额度及限流约束。</small>
+</section>
+<section id="results" hidden>
+<h2>02 / 计算结果</h2>
+<div class="metrics">
+<div class="metric"><span>实际 GPU 型号</span><strong id="gpu">—</strong></div>
+<div class="metric"><span>设备报告的显存</span><strong id="memory">—</strong></div>
+<div class="metric"><span>单次矩阵乘法 · CUDA event</span><strong id="time">—</strong></div>
+<div class="metric"><span>端到端 · 含连接与排队</span><strong id="e2e">—</strong></div>
+<div class="metric"><span>结果 / 理论值</span><strong id="sample">—</strong></div>
+<div class="metric"><span>全部元素误差校验</span><strong id="check">—</strong></div>
+</div>
+<details><summary>查看完整 API 响应</summary><pre id="raw"></pre></details>
+</section>
+<footer>仅使用合成矩阵，不上传真实数据。没有 CPU 回退、模拟成功或预设 GPU 型号。<br>由 <a href="https://huggingface.co/docs/hub/spaces-zerogpu" target="_blank" rel="noopener noreferrer">Hugging Face ZeroGPU</a> 提供远程计算。</footer>
+</main>
+<script type="module">
+// Optional: put your Space ID here before uploading to GitHub Pages.
+const DEFAULT_SPACE_ID = "";
+const $ = id => document.getElementById(id);
+const space = $("space");
+const status = $("status");
+const run = $("run");
+space.value = new URLSearchParams(location.search).get("space") || DEFAULT_SPACE_ID;
+function setStatus(message, kind = "") { status.textContent = message; status.dataset.kind = kind; }
+function showResult(result, endToEndMs) {
+  let data = result.data?.[0];
+  if (typeof data === "string") data = JSON.parse(data);
+  if (!data || data.device !== "cuda:0" || typeof data.gpu_name !== "string" || typeof data.verified !== "boolean") {
+    throw new Error("后端没有返回预期的 CUDA 测试响应，请检查 Space 是否部署了本项目的 app.py。");
+  }
+  $("gpu").textContent = data.gpu_name;
+  $("memory").textContent = `${data.gpu_memory_gib} GiB`;
+  $("time").textContent = `${data.matmul_ms} ms`;
+  $("e2e").textContent = `${(endToEndMs / 1000).toFixed(2)} s`;
+  $("sample").textContent = `${data.sample} / ${data.expected}`;
+  $("check").textContent = data.verified ? "PASS" : `FAIL (${data.max_abs_error})`;
+  $("raw").textContent = JSON.stringify(data, null, 2);
+  $("results").hidden = false;
+  setStatus(data.verified ? "GPU 计算成功，全部矩阵元素验证通过。" : "GPU 已运行，但计算结果校验失败。", data.verified ? "ok" : "error");
+}
+$("compute").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const id = space.value.trim();
+  if (!/^[\w.-]+\/[\w.-]+$/.test(id)) { setStatus("请输入有效的 Space ID，格式：用户名/Space名称。", "error"); return; }
+  const n = $("size").value;
+  run.disabled = space.disabled = $("size").disabled = true;
+  $("results").hidden = true;
+  const start = performance.now();
+  try {
+    setStatus("正在加载客户端并连接 Hugging Face…");
+    const { Client } = await import("https://cdn.jsdelivr.net/npm/@gradio/client/dist/index.min.js");
+    const app = await Client.connect(id);
+    setStatus("任务已提交，正在等待共享 GPU 并计算…");
+    const result = await app.predict("/gpu_test", [n]);
+    showResult(result, performance.now() - start);
+  } catch (error) {
+    const message = error?.message || error?.error || String(error);
+    setStatus(`调用失败：${message}。请检查 Space 是否 Running、是否选择 ZeroGPU、匿名配额及网络连接。`, "error");
+  } finally {
+    run.disabled = space.disabled = $("size").disabled = false;
+  }
+});
+</script>
+</body>
+</html>
